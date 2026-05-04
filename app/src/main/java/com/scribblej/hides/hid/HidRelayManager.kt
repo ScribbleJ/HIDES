@@ -72,17 +72,36 @@ object HidRelayManager {
             Log.d(TAG, "onConnectionStateChanged: ${device.address} state=$connectionState")
             val connected  = connectionState == BluetoothProfile.STATE_CONNECTED
             val connecting = connectionState == BluetoothProfile.STATE_CONNECTING
-            // Only mirror events for the currently chosen target. Events for other devices
-            // (e.g. an incoming host connection that reconcile is about to kick) must not
-            // pollute our flags — otherwise a CONNECTED followed by DISCONNECTED for a non-
-            // target device leaves connected=true forever (the DISCONNECTED branch falls
-            // through the same predicate that admitted the CONNECTED).
-            _state.update {
-                if (device.address == it.targetMac) it.copy(
-                    connected = connected,
-                    connecting = connecting,
-                    targetName = safeName(device) ?: it.targetName
-                ) else it
+            val currentTarget = _state.value.targetMac
+            if (connected && currentTarget == null) {
+                // No explicit target chosen — adopt this incoming connection. Otherwise we'd
+                // reject paired hosts that re-connect on their own (e.g. user re-pairs from
+                // the host side after a Release), which is hostile to the natural HID-device
+                // expectation that any paired host can connect to us.
+                Log.d(TAG, "adopting incoming connection: ${device.address}")
+                appContext?.let { ctx ->
+                    PreferenceManager.getDefaultSharedPreferences(ctx)
+                        .edit().putString(PREF_TARGET_MAC, device.address).apply()
+                }
+                requestedMac = device.address
+                _state.update { it.copy(
+                    targetMac = device.address,
+                    targetName = safeName(device) ?: device.address,
+                    connected = true,
+                    connecting = false,
+                ) }
+            } else {
+                // Mirror events only for the currently chosen target — non-target events
+                // must not pollute our flags (otherwise a rogue CONNECTED then DISCONNECTED
+                // leaves connected=true forever, since the matching DISCONNECTED fails the
+                // same predicate that admitted the CONNECTED).
+                _state.update {
+                    if (device.address == it.targetMac) it.copy(
+                        connected = connected,
+                        connecting = connecting,
+                        targetName = safeName(device) ?: it.targetName
+                    ) else it
+                }
             }
             if (connectionState == BluetoothProfile.STATE_DISCONNECTED) {
                 keyOutput.releaseAll()
@@ -149,6 +168,7 @@ object HidRelayManager {
     @MainThread
     fun setTarget(mac: String?) {
         val ctx = appContext ?: return
+        val previousMac = _state.value.targetMac
         PreferenceManager.getDefaultSharedPreferences(ctx)
             .edit().putString(PREF_TARGET_MAC, mac ?: "").apply()
         val name = mac?.let { safeName(remoteDevice(it)) }
@@ -162,6 +182,13 @@ object HidRelayManager {
                 targetMac = mac, targetName = name,
                 connected = false, connecting = false,
             ) else it.copy(targetMac = mac, targetName = name)
+        }
+        if (mac == null && previousMac != null) {
+            // Explicit user release — disconnect from the prior host. Doing this here (not in
+            // reconcile) ties the teardown to user intent, so that an unrelated incoming
+            // connection arriving later doesn't get auto-kicked just because we happen to be
+            // both targetless and connected at that moment.
+            sender.requestConnect(null)
         }
         reconcile()
     }
@@ -183,23 +210,21 @@ object HidRelayManager {
         val wantMac: String? = if (s.enabled) s.targetMac else null
         val canInitiate = s.appRegistered
 
-        when {
-            wantMac != null && canInitiate &&
-                    !s.connected && !s.connecting &&
-                    wantMac != requestedMac -> {
-                val dev = remoteDevice(wantMac)
-                if (dev != null) {
-                    Log.d(TAG, "requestConnect $wantMac")
-                    sender.requestConnect(dev)
-                    requestedMac = wantMac
-                }
-            }
-            wantMac == null && (sender.isConnected || requestedMac != null) -> {
-                Log.d(TAG, "requestConnect(null) — user disabled or cleared target")
-                sender.requestConnect(null)
-                requestedMac = null
+        if (wantMac != null && canInitiate &&
+                !s.connected && !s.connecting &&
+                wantMac != requestedMac) {
+            val dev = remoteDevice(wantMac)
+            if (dev != null) {
+                Log.d(TAG, "requestConnect $wantMac")
+                sender.requestConnect(dev)
+                requestedMac = wantMac
             }
         }
+        // No corresponding "wantMac == null → requestConnect(null)" branch: explicit
+        // releases push the disconnect through setTarget(null) directly. Without an
+        // explicit release we let incoming hosts stay connected (adoption path in
+        // onConnectionStateChanged), so the natural retry from a paired host's side
+        // succeeds instead of getting kicked.
     }
 
     private fun remoteDevice(mac: String?): BluetoothDevice? {
