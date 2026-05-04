@@ -168,6 +168,16 @@ public class HidDataSender
     }
 
     /**
+     * Profile-level connection state for a specific device. Pass-through to
+     * {@link HidDeviceProfile#getConnectionState}; useful for code outside this class that
+     * needs ground truth from {@link android.bluetooth.BluetoothHidDevice} rather than our
+     * cached {@link #connectedDevice}.
+     */
+    public int getConnectionState(BluetoothDevice device) {
+        return hidDeviceProfile.getConnectionState(device);
+    }
+
+    /**
      * Compare our cached connectedDevice against the BluetoothHidDevice profile's view of the
      * world. Android's HID device profile occasionally drops the STATE_DISCONNECTED callback
      * when the BR/EDR ACL link tears down abruptly (host suspend, link timeout, encryption

@@ -40,6 +40,10 @@
         <service
             android:name=".HidesService"
             android:exported="true"
-            android:foregroundServiceType="connectedDevice" />
+            android:foregroundServiceType="connectedDevice">
+            <intent-filter>
+                <action android:name="com.scribblej.hides.action.BIND" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>
