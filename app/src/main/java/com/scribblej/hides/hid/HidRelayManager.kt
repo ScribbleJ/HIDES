@@ -150,7 +150,16 @@ object HidRelayManager {
             .edit().putString(PREF_TARGET_MAC, mac ?: "").apply()
         val name = mac?.let { safeName(remoteDevice(it)) }
         requestedMac = null
-        _state.update { it.copy(targetMac = mac, targetName = name) }
+        _state.update {
+            // When the target changes to a different device, the old connected/connecting flags
+            // refer to the previous host and must NOT be inherited — otherwise reconcile() sees
+            // connected=true and skips requestConnect on the new target, while sends still leak
+            // through HidDataSender's stale connectedDevice to the old host.
+            if (it.targetMac != mac) it.copy(
+                targetMac = mac, targetName = name,
+                connected = false, connecting = false,
+            ) else it.copy(targetMac = mac, targetName = name)
+        }
         reconcile()
     }
 
