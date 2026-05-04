@@ -72,8 +72,12 @@ class HidesService : Service() {
     /** Per-(PID, address) idle timer for implicit holds. */
     private val implicitTimers = mutableMapOf<Pair<Int, String>, ScheduledFuture<*>>()
 
-    /** PID → registered listener. Required as a linkToDeath anchor for explicit acquires. */
-    private val listenerForPid = mutableMapOf<Int, IHidesStateListener>()
+    /** PID → count of currently-registered listeners from that PID. A PID is considered to
+     *  "have a listener" for the explicit-acquire eligibility check iff its count is > 0.
+     *  Multi-count handles the activity-rotation case (old listener still alive briefly while
+     *  new one registers) and any client that legitimately runs multiple listeners. When the
+     *  count drops to zero, that PID's explicit holds are released. */
+    private val listenerCountByPid = mutableMapOf<Int, Int>()
 
     /** All registered listeners for state fan-out. Concurrent so dispatch is lock-free. */
     private val listeners = ConcurrentHashMap<IBinder, IHidesStateListener>()
@@ -142,9 +146,10 @@ class HidesService : Service() {
         override fun registerStateListener(listener: IHidesStateListener) {
             val pid = Binder.getCallingPid()
             val binder = listener.asBinder()
-            listeners[binder] = listener
+            // Reject duplicate registration of the same binder (idempotent — common pattern).
+            if (listeners.putIfAbsent(binder, listener) != null) return
             pidForBinder[binder] = pid
-            synchronized(refcountLock) { listenerForPid[pid] = listener }
+            synchronized(refcountLock) { listenerCountByPid.merge(pid, 1, Int::plus) }
 
             val recipient = IBinder.DeathRecipient { onListenerDied(binder) }
             try {
@@ -165,17 +170,15 @@ class HidesService : Service() {
 
         override fun unregisterStateListener(listener: IHidesStateListener) {
             val binder = listener.asBinder()
-            listeners.remove(binder)
-            val pid = pidForBinder.remove(binder)
-            if (pid != null) {
-                synchronized(refcountLock) { listenerForPid.remove(pid) }
-            }
+            if (listeners.remove(binder) == null) return
+            val pid = pidForBinder.remove(binder) ?: return
+            decrementListenerCount(pid)
         }
 
         override fun acquireDevice(address: String) {
             val pid = Binder.getCallingPid()
             synchronized(refcountLock) {
-                if (listenerForPid[pid] == null) {
+                if ((listenerCountByPid[pid] ?: 0) == 0) {
                     throw IllegalStateException(
                         "acquireDevice requires a registered state listener (linkToDeath anchor). " +
                             "Call registerStateListener first, or use a send method to auto-acquire."
@@ -291,16 +294,24 @@ class HidesService : Service() {
     private fun onListenerDied(binder: IBinder) {
         listeners.remove(binder)
         val pid = pidForBinder.remove(binder) ?: return
-        Log.d(TAG, "listener died for pid=$pid — releasing all holds")
-        synchronized(refcountLock) {
-            listenerForPid.remove(pid)
+        Log.d(TAG, "listener died for pid=$pid")
+        decrementListenerCount(pid)
+    }
 
-            // Drop all explicit holds by this PID.
+    /** Decrement the per-PID listener count. When it hits zero, release all holds for that PID. */
+    private fun decrementListenerCount(pid: Int) {
+        var droppedToZero = false
+        synchronized(refcountLock) {
+            val n = listenerCountByPid[pid] ?: return
+            if (n > 1) {
+                listenerCountByPid[pid] = n - 1
+                return@synchronized
+            }
+            listenerCountByPid.remove(pid)
+            droppedToZero = true
             val explicitAddrs = explicitHolds.entries
                 .filter { it.value.contains(pid) }.map { it.key }
             for (addr in explicitAddrs) removeExplicit(pid, addr)
-
-            // Drop all implicit holds + cancel timers for this PID.
             val implicitAddrs = implicitHolds.entries
                 .filter { it.value.contains(pid) }.map { it.key }
             for (addr in implicitAddrs) {
@@ -308,7 +319,7 @@ class HidesService : Service() {
                 removeImplicit(pid, addr)
             }
         }
-        reconcileActiveTarget()
+        if (droppedToZero) reconcileActiveTarget()
     }
 
     /** Drive HidRelayManager's target to whatever's first in the held-order. */
