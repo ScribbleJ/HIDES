@@ -72,8 +72,13 @@ object HidRelayManager {
             Log.d(TAG, "onConnectionStateChanged: ${device.address} state=$connectionState")
             val connected  = connectionState == BluetoothProfile.STATE_CONNECTED
             val connecting = connectionState == BluetoothProfile.STATE_CONNECTING
+            // Only mirror events for the currently chosen target. Events for other devices
+            // (e.g. an incoming host connection that reconcile is about to kick) must not
+            // pollute our flags — otherwise a CONNECTED followed by DISCONNECTED for a non-
+            // target device leaves connected=true forever (the DISCONNECTED branch falls
+            // through the same predicate that admitted the CONNECTED).
             _state.update {
-                if (device.address == it.targetMac || connected) it.copy(
+                if (device.address == it.targetMac) it.copy(
                     connected = connected,
                     connecting = connecting,
                     targetName = safeName(device) ?: it.targetName
@@ -81,8 +86,6 @@ object HidRelayManager {
             }
             if (connectionState == BluetoothProfile.STATE_DISCONNECTED) {
                 keyOutput.releaseAll()
-                // After any disconnect (real or synthesized via reconcileConnectionState),
-                // drop requestedMac so reconcile() can re-issue requestConnect on next tick.
                 if (device.address == requestedMac) requestedMac = null
             }
             reconcile()

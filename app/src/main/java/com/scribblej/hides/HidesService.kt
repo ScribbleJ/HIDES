@@ -341,17 +341,37 @@ class HidesService : Service() {
 
     // ---- Listener fan-out -----------------------------------------------------------
 
+    /** Last targetMac we dispatched, so we can synthesize a DISCONNECTED for it when the
+     *  target changes (or clears). Without this, releasing the only host leaves listeners
+     *  with stale "Connected" UI for the prior device. */
+    private var lastDispatchedMac: String? = null
+
     private fun dispatchStateChange(state: HidRelayManager.State) {
-        val mac = state.targetMac ?: return
+        val newMac = state.targetMac
+        val oldMac = lastDispatchedMac
+        if (oldMac != null && oldMac != newMac) {
+            val cleared = HidesDevice(
+                address = oldMac,
+                name = oldMac,
+                connectionState = BluetoothProfile.STATE_DISCONNECTED,
+            )
+            fanout(cleared)
+        }
+        lastDispatchedMac = newMac
+        if (newMac == null) return
         val device = HidesDevice(
-            address = mac,
-            name = state.targetName ?: mac,
+            address = newMac,
+            name = state.targetName ?: newMac,
             connectionState = when {
                 state.connected -> BluetoothProfile.STATE_CONNECTED
                 state.connecting -> BluetoothProfile.STATE_CONNECTING
                 else -> BluetoothProfile.STATE_DISCONNECTED
             },
         )
+        fanout(device)
+    }
+
+    private fun fanout(device: HidesDevice) {
         for ((binder, listener) in listeners.entries.toList()) {
             try {
                 listener.onDeviceStateChanged(device)
