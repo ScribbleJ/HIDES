@@ -127,6 +127,20 @@ class HidesClient(private val context: Context) {
         false
     }
 
+    fun sendKeyboard(address: String, modifier: Int, keys: ByteArray): Boolean = try {
+        service?.sendKeyboard(address, modifier, keys) ?: false
+    } catch (e: RemoteException) {
+        Log.w(TAG, "sendKeyboard failed", e)
+        false
+    }
+
+    fun sendMouse(address: String, buttons: Int, dx: Int, dy: Int, wheel: Int): Boolean = try {
+        service?.sendMouse(address, buttons, dx, dy, wheel) ?: false
+    } catch (e: RemoteException) {
+        Log.w(TAG, "sendMouse failed", e)
+        false
+    }
+
     private fun refreshPairedList() {
         val svc = service ?: return
         try {

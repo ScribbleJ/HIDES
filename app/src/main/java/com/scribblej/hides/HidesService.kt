@@ -162,6 +162,23 @@ class HidesService : Service() {
             mainHandler.post {
                 try {
                     listener.onDeviceListChanged()
+                    // Bootstrap current state so a freshly-bound client doesn't have to wait
+                    // for the next state transition to learn what's connected. Without this,
+                    // a client that binds after HidesService already has an active host sees
+                    // no device until something changes — which can be never.
+                    val s = HidRelayManager.state.value
+                    val mac = s.targetMac
+                    if (mac != null) {
+                        listener.onDeviceStateChanged(HidesDevice(
+                            address = mac,
+                            name = s.targetName ?: mac,
+                            connectionState = when {
+                                s.connected -> BluetoothProfile.STATE_CONNECTED
+                                s.connecting -> BluetoothProfile.STATE_CONNECTING
+                                else -> BluetoothProfile.STATE_DISCONNECTED
+                            },
+                        ))
+                    }
                 } catch (e: RemoteException) {
                     onListenerDied(binder)
                 }

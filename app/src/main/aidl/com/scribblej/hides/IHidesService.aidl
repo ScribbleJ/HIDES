@@ -52,8 +52,17 @@ interface IHidesService {
      * Register for asynchronous device-state callbacks. Listener is auto-removed on client
      * binder death.
      *
-     * On register, HIDES will fire [IHidesStateListener#onDeviceListChanged] once
-     * asynchronously so the client can prime its cache without a separate query.
+     * On register, HIDES asynchronously fires:
+     *   1. [IHidesStateListener#onDeviceListChanged] so the client can prime its paired-list
+     *      cache without a separate query.
+     *   2. [IHidesStateListener#onDeviceStateChanged] for the currently active host (if any).
+     *      Without this bootstrap dispatch a freshly-bound client would see no active device
+     *      until the next state transition, which may be never.
+     *
+     * Calling [#acquireDevice] requires a registered listener for the calling PID — the
+     * listener's binder is the linkToDeath anchor used to release holds on client crash.
+     * Methods that don't need an anchor ([#sendKeyboard]/[#sendMouse]/[#typeString]) work
+     * without registering.
      */
     void registerStateListener(IHidesStateListener listener);
 

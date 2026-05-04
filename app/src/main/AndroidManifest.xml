@@ -37,6 +37,16 @@
             </intent-filter>
         </activity>
 
+        <!-- Cross-process AIDL smoke test. Lives in a separate process so binder
+             marshaling, parcelables, and per-PID listener bookkeeping are exercised
+             for real (MainActivity → service is same-process and short-circuits).
+             Launch via: adb shell am start -n com.scribblej.hides/.TestClientActivity -->
+        <activity
+            android:name=".TestClientActivity"
+            android:process=":testclient"
+            android:exported="true"
+            android:label="HIDES test client" />
+
         <receiver
             android:name=".BootReceiver"
             android:exported="true">

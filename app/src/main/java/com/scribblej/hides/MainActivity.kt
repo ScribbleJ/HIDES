@@ -208,6 +208,37 @@ private fun DebugSendCard(state: HidesClient.State, client: HidesClient) {
                     },
                 ) { Text("Send clipboard") }
             }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    enabled = canSend,
+                    onClick = {
+                        val addr = activeAddr ?: return@Button
+                        scope.launch(Dispatchers.IO) {
+                            // Move +20,+20, click+release left, wheel up then down.
+                            val a = client.sendMouse(addr, 0, 20, 20, 0)
+                            Thread.sleep(40)
+                            val b = client.sendMouse(addr, 1, 0, 0, 0)
+                            Thread.sleep(40)
+                            val c = client.sendMouse(addr, 0, 0, 0, 0)
+                            Thread.sleep(40)
+                            val d = client.sendMouse(addr, 0, 0, 0, 1)
+                            Thread.sleep(40)
+                            val e = client.sendMouse(addr, 0, 0, 0, -1)
+                            lastResult = "Mouse: ${listOf(a, b, c, d, e).count { it }}/5 ok"
+                        }
+                    },
+                ) { Text("Test mouse") }
+                Button(
+                    enabled = canSend,
+                    onClick = {
+                        val addr = activeAddr ?: return@Button
+                        scope.launch(Dispatchers.IO) {
+                            val ok = client.typeString(addr, "Hello World! 1!2@3#")
+                            lastResult = if (ok) "Modifier test sent" else "Modifier test failed"
+                        }
+                    },
+                ) { Text("Test modifiers") }
+            }
             lastResult?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
